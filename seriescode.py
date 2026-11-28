@@ -42,7 +42,7 @@ def build_matrix(vals, n, d): #vals is an element of the generating row, n is N-
     return A % d
 
 
-def gfp_rank(mat, m, p):
+def gfp_rank(mat, m, p): #here we find the rank
     L  = mat.astype(np.int64).copy()
     pp = p * p
     rk = 0
@@ -55,9 +55,9 @@ def gfp_rank(mat, m, p):
         if piv < 0:
             continue
         if piv != rk:
-            L[[rk, piv]] = L[[piv, rk]]
-        inv = pow(int(L[rk, c]), p - 2, p)
-        L[rk] = (L[rk] * inv) % p
+            L[[rk, piv]] = L[[piv, rk]] #exchanges the pivot row with the first row
+        inv = pow(int(L[rk, c]), p - 2, p)  #finds inverse in Z_p
+        L[rk] = (L[rk] * inv) % p #makes pivot element 1
         for row in range(m):
             if row != rk and L[row, c] != 0:
                 fac = int(L[row, c])
