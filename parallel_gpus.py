@@ -61,16 +61,9 @@ n_gpus = len(cuda.gpus)
 cuda.select_device(rank % n_gpus)
 
 
-# ── Change 3: generate all canonical row-1 parameter vectors ─────────────────
-def generate_canonical_rows(nf, p):
-    """
-    Enumerate all (a1, …, anf) over GF(p) whose first non-zero entry is 1.
-
-    Block k  (k = 0 … nf-1):
-        a1 = … = ak = 0,  a(k+1) = 1,  a(k+2) … anf  ∈ {0 … p-1}
-
-    Total = sum_{k=0}^{nf-1} p^(nf-k-1) = (p^nf - 1) / (p - 1).
-    """
+#this function prepares the subset of 
+#generating rows which are a constant away from all possible generating rows
+def generate_canonical_rows(nf, p): #nf is the length of the generatinf row- form 2m tensor, nf=m-1, p is the local dimension
     rows = []
     for k in range(nf):                          # k = index of leading one
         n_tail = nf - k - 1                      # free positions after the 1
@@ -79,22 +72,20 @@ def generate_canonical_rows(nf, p):
     return np.array(rows, dtype=np.int32)        # (TOTAL, nf)
 
 _all_vals = generate_canonical_rows(NUM_FREE, D)
-TOTAL     = len(_all_vals)   # (D^NUM_FREE - 1) / (D - 1)  =  177 156  for N=14,D=11
+TOTAL     = len(_all_vals)   
 
 
-# ── Change 2: bipartitions with 0 in the row set K only ──────────────────────
-# rank(A[K,C]) == rank(A[C,K]) by symmetry  →  only one orientation needed.
-# Fixing 0 ∈ K: choose remaining M-1 row qudits from {1, …, N-1}  → C(N-1, M-1).
+
 _K_list = [k for k in combinations(range(N), M) if 0 in k]
-_all_K  = np.array(_K_list, dtype=np.int32)           # (C(N-1,M-1), M)
+_all_K  = np.array(_K_list, dtype=np.int32)           
 _all_C  = np.zeros_like(_all_K)
 for _s, _row in enumerate(_K_list):
     _all_C[_s] = sorted(set(range(N)) - set(_row))
 
-NUM_SUBSETS = _all_K.shape[0]   # C(N-1, M-1) = C(13, 6) = 1 716  for N=14
+NUM_SUBSETS = _all_K.shape[0]   
 
-# Upload bipartition tables to GPU — constant for entire run
-d_K = cuda.to_device(_all_K)
+#copies the numpy array from RAM to GPU device
+d_K = cuda.to_device(_all_K) 
 d_C = cuda.to_device(_all_C)
 
 
@@ -195,38 +186,26 @@ def reduce_kernel(flags, mask, n_mats, n_subs):
 
 # ── Matrix construction (vectorised NumPy) ────────────────────────────────────
 def build_matrices(vals, n, d):
-    """
-    Construct B adjacency matrices from canonical row-1 parameter vectors.
-
-    vals : (B, nf) int32  — canonical free parameters a1 … a(n-1)
-
-    Structure (upper triangle, then symmetrise):
-      Row 0 : all 1s                              [Change 1 — fixed fv=1]
-      Row 1 : [-, 0, a1, a2, …, a(n-1), a(n-1), …, a2, a1]
-      Row i≥2: Toeplitz shift — A[:, i, i+1:] = A[:, 1, 2:n-i+1]
-    """
     B  = len(vals)
-    nf = vals.shape[1]          # = M - 1 = n - 1
+    nf = vals.shape[1]         
     A  = np.zeros((B, n, n), dtype=np.int32)
 
-    # ── Row 0: fixed to all 1s (Change 1) ─────────────────────────────────────
+
     A[:, 0, 1:] = 1
 
-    # ── Row 1: symmetric placement of free parameters ─────────────────────────
-    #   idx  →  positions (2+idx) and (n-1-idx)
-    #   idx=0 → (2, n-1),  idx=1 → (3, n-2),  …,  idx=nf-1 → (n-1, M+1) [or (M,M+1)]
+    
     for idx in range(nf):
         j  = 2 + idx
         jm = n - 1 - idx
         A[:, 1, j ] = vals[:, idx]
         A[:, 1, jm] = vals[:, idx]
 
-    # ── Rows 2 … n-1: Toeplitz shift of row 1 ─────────────────────────────────
+   
     for i in range(2, n):
         if n - i - 1 > 0:
             A[:, i, i + 1:] = A[:, 1, 2 : n - i + 1]
 
-    # ── Symmetrise lower triangle ──────────────────────────────────────────────
+   
     iu = np.triu_indices(n, k=1)
     A[:, iu[1], iu[0]] = A[:, iu[0], iu[1]]
 
@@ -264,7 +243,7 @@ def main():
 
     for bs in range(0, my_n, BATCH):
         be   = min(bs + BATCH, my_n)
-        nb   = be - bs                      # matrices in this (possibly partial) batch
+        nb   = be - bs                      
         vals = my_vals[bs:be]
 
         # CPU: build batch of adjacency matrices
