@@ -168,10 +168,10 @@ def build_matrices(vals, n, d):
 
 def main():
     
-    per_rank = (TOTAL + size - 1) // size
-    my_start = rank * per_rank
-    my_end   = min(my_start + per_rank, TOTAL)
-    my_n     = max(my_end - my_start, 0)
+    per_rank = (TOTAL + size - 1) // size #number of matrices in each rank
+    my_start = rank * per_rank #the matricex index beginning allocated to each rank
+    my_end   = min(my_start + per_rank, TOTAL) #the final matrix index allocated to the rank
+    my_n     = max(my_end - my_start, 0) #total matrices allocated to the rank
 
     if rank == 0:
         print(f"{'─'*62}")
@@ -190,11 +190,11 @@ def main():
     d_flags = cuda.device_array((BATCH, NUM_SUBSETS), dtype=np.int8)
     d_mask  = cuda.device_array((BATCH,),             dtype=np.int8)
 
-    TPB      = 256
+    TPB      = 256 #in each batch makes blocks of 256 threads-the gpu function allocates these many threades to 1 SM at a time
     my_vals  = _all_vals[my_start:my_end]   # this rank's slice of canonical vectors
     ame_list = []
 
-    for bs in range(0, my_n, BATCH):
+    for bs in range(0, my_n, BATCH):  #divides each rank into bactches of size BATCH. these many blank spaces are kept in the V100 as per the above lines cuda.devicearray
         be   = min(bs + BATCH, my_n)
         nb   = be - bs                      
         vals = my_vals[bs:be]
@@ -206,18 +206,18 @@ def main():
         d_mats[:nb].copy_to_device(h_mats)
 
         # Grid sizes for this batch
-        bpg_k = (nb * NUM_SUBSETS + TPB - 1) // TPB
-        bpg_r = (nb               + TPB - 1) // TPB
+        bpg_k = (nb * NUM_SUBSETS + TPB - 1) // TPB  #no of slices each of size tpb among all matrices and ther submatrices
+        bpg_r = (nb               + TPB - 1) // TPB  #no of slices each of size tpb among all matrices
 
         # GPU: rank all bipartitions for every matrix
         ame_kernel[bpg_k, TPB](
             d_mats, d_K, d_C, d_flags, D, nb, NUM_SUBSETS, M
-        )
+        )   #[a,b] here a is the total number of slices and b is the size of each slice-each slice is allocated to core
 
         # GPU: AND-reduce → pass/fail per matrix
         reduce_kernel[bpg_r, TPB](d_flags, d_mask, nb, NUM_SUBSETS)
 
-        cuda.synchronize()
+        cuda.synchronize() #the cpu waits for the gpu to complete the previous tasks of amekernel and reduce kernel for that batch
 
         # Collect hits
         h_mask = d_mask[:nb].copy_to_host() #copies back from GPU to CPU ram
