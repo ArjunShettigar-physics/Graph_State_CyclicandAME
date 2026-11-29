@@ -1,39 +1,4 @@
-"""
-parallel_gpu3.py  —  AME(2n, p) graph-state search  [canonical form]
-=====================================================================
-Architecture
-  • 1 MPI rank  →  1 GPU
-  • CPU  : canonical vector generation + vectorised matrix construction (NumPy)
-  • GPU  : bipartition rank checks (Numba CUDA)
 
-Changes from previous version
-──────────────────────────────
-  1. Row 0 upper triangle is fixed to 1 (was swept over 1..p-1).
-
-  2. Only bipartitions where qudit 0 is in the ROW set K are checked.
-     Since the matrix is symmetric, rank(A[K,C]) = rank(A[C,K]), so
-     the (B,A) case is redundant. Fixing 0 ∈ K gives exactly C(2n-1, n-1)
-     bipartitions instead of C(2n, n).
-     For N=14: C(13,6) = 1 716  (down from 3 432).
-
-  3. Row 1 canonical form — first non-zero free parameter is always 1.
-     Free params: a1, a2, …, a(n-1)  placed as
-       row 1 = [-, 0, a1, a2, …, a(n-1), a(n-1), …, a2, a1]
-     Enumeration by "leading-one block":
-       block k  (0-indexed): a1=…=ak=0, a(k+1)=1, rest free ∈ {0..p-1}
-     Total canonical vectors = (p^(n-1) - 1) / (p - 1).
-     For N=14, p=11: (11^6 - 1)/10 = 177 156  (down from 11^6 = 1 771 561).
-
-Combined reduction vs. original:
-  Original : (p-1) × p^(n-1) ≈ 2.14 B   (N=14, p=11)
-  New      : (p^(n-1)-1)/(p-1) = 177 156
-  Speed-up : ~12 000×
-
-Inputs
-──────
-  N  (= 2n) : total number of qudits     — set below
-  D  (= p)  : local dimension (prime)    — set below
-"""
 
 import numpy as np
 from numba import cuda
@@ -41,24 +6,22 @@ import numba
 from mpi4py import MPI
 from itertools import combinations, product
 
-# ══════════════════════════════════════════════════════════════════════════════
-#  Problem constants  ← only these two lines need to change for a different run
-# ══════════════════════════════════════════════════════════════════════════════
+
 N = 20          # total qudits  (must be even)
 D = 7        # local dimension  (must be prime)
-# ══════════════════════════════════════════════════════════════════════════════
+
 
 M        = N // 2        # half-system size  (= n)
-NUM_FREE = M - 1         # free params in row 1  (= n-1)
+NUM_FREE = M - 1         # free params in row 1  (= m-1)
 
 BATCH = 65536
 
-# ── MPI + GPU setup ───────────────────────────────────────────────────────────
+
 comm   = MPI.COMM_WORLD
-rank   = comm.Get_rank()
-size   = comm.Get_size()
-n_gpus = len(cuda.gpus)
-cuda.select_device(rank % n_gpus)
+rank   = comm.Get_rank()  # The np -2 runs two instances of this code. this line gives a number to each instance-its rank-0 and 1
+size   = comm.Get_size() # it is the number k in the .sh file ---> -np k. Our case k=2. The cluster has 2 V100's so this is fine
+n_gpus = len(cuda.gpus)  # will be 2 since the cluster has 2 V100
+cuda.select_device(rank % n_gpus) #each rank gets its V100
 
 
 #this function prepares the subset of 
@@ -84,24 +47,16 @@ for _s, _row in enumerate(_K_list):
 
 NUM_SUBSETS = _all_K.shape[0]   
 
-#copies the numpy array from RAM to GPU device
+#copies the numpy array from CPU RAM to GPU device
 d_K = cuda.to_device(_all_K) 
 d_C = cuda.to_device(_all_C)
 
 
-# ── CUDA kernel 1: extract M×M sub-matrix and compute GF(p) rank ─────────────
-@cuda.jit
+
+@cuda.jit  #ensures the python code is compiled in a GPU
 def ame_kernel(matrices, K_idx, C_idx, flags, p, n_mats, n_subs, m):
-    """
-    One thread → one (matrix_id, subset_id) pair.
-
-    Extracts A[K, C] into a thread-local M×M array and runs Gaussian
-    elimination over GF(p).  Sets flags[mat_id, sub_id] = 1 iff rank = m.
-
-    NOTE: cuda.local.array size must be a compile-time constant.
-          M is a module-level Python int so Numba accepts it as such.
-    """
-    tid = cuda.grid(1)
+    
+    tid = cuda.grid(1) #allocates a number to each submatrix- allocating it to one core
     if tid >= n_mats * n_subs:
         return
 
@@ -148,7 +103,7 @@ def ame_kernel(matrices, K_idx, C_idx, flags, p, n_mats, n_subs, m):
             b  = (b * b) % p
             e >>= 1
 
-        # Scale pivot row → leading 1
+        # Scale pivot row --> leading 1
         for col in range(m):
             L[rk, col] = (L[rk, col] * inv) % p
 
@@ -163,16 +118,15 @@ def ame_kernel(matrices, K_idx, C_idx, flags, p, n_mats, n_subs, m):
         if rk == m:
             break       # already full rank — no need to continue
 
-    flags[mat_id, sub_id] = numba.int8(rk == m)
+    flags[mat_id, sub_id] = numba.int8(rk == m) # if rank is full, i.e., m, then this is 1. Else it is 0
 
 
-# ── CUDA kernel 2: AND-reduce flags → single pass/fail bit per matrix ─────────
+
 @cuda.jit
 def reduce_kernel(flags, mask, n_mats, n_subs):
-    """
-    One thread per matrix.
-    mask[mat] = 1  iff  ALL flags[mat, 0…n_subs-1] == 1  (AME condition).
-    """
+    
+    #mask[mat] = 1  iff  ALL flags[mat, 0…n_subs-1] == 1  (AME condition).
+    
     mat_id = cuda.grid(1)
     if mat_id >= n_mats:
         return
@@ -184,7 +138,7 @@ def reduce_kernel(flags, mask, n_mats, n_subs):
     mask[mat_id] = ok
 
 
-# ── Matrix construction (vectorised NumPy) ────────────────────────────────────
+#Builds matrices- takes a list of genearting rows as input and gives out a list of matrices
 def build_matrices(vals, n, d):
     B  = len(vals)
     nf = vals.shape[1]         
@@ -212,9 +166,8 @@ def build_matrices(vals, n, d):
     return A % d
 
 
-# ── Main ──────────────────────────────────────────────────────────────────────
 def main():
-    # Distribute canonical vectors evenly across MPI ranks
+    
     per_rank = (TOTAL + size - 1) // size
     my_start = rank * per_rank
     my_end   = min(my_start + per_rank, TOTAL)
@@ -267,7 +220,7 @@ def main():
         cuda.synchronize()
 
         # Collect hits
-        h_mask = d_mask[:nb].copy_to_host()
+        h_mask = d_mask[:nb].copy_to_host() #copies back from GPU to CPU ram
         hits   = np.where(h_mask)[0]
         if hits.size:
             for h in hits:
