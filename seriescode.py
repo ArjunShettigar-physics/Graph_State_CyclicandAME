@@ -46,9 +46,9 @@ def gfp_rank(mat, m, p): #here we find the rank
     L  = mat.astype(np.int64).copy()
     pp = p * p
     rk = 0
-    for c in range(m):
+    for c in range(m): #the column
         piv = -1
-        for row in range(rk, m):
+        for row in range(rk, m): 
             if L[row, c] != 0:
                 piv = row
                 break
@@ -56,16 +56,16 @@ def gfp_rank(mat, m, p): #here we find the rank
             continue
         if piv != rk:
             L[[rk, piv]] = L[[piv, rk]] #exchanges the pivot row with the first row
-        inv = pow(int(L[rk, c]), p - 2, p)  #finds inverse in Z_p
+        inv = pow(int(L[rk, c]), p - 2, p)  #finds inverse in Z_p--->follows from fermat's little theorem
         L[rk] = (L[rk] * inv) % p #makes pivot element 1
-        for row in range(m):
+        for row in range(m): # make the column in consideration all 0 except the pivot element
             if row != rk and L[row, c] != 0:
                 fac = int(L[row, c])
-                L[row] = (L[row] - fac * L[rk] + pp) % p
-        rk += 1
+                L[row] = (L[row] - fac * L[rk] + pp) % p  # +pp ensures that proper modulo is done
+        rk += 1 #in the next column we check from the second row for the pivot and so on for the rest of the iteations
         if rk == m:
             break
-    return rk
+    return rk # gives the rank finally
 
 
 def is_ame(mat, K, C, m, p): #checks if it is ame- mat is the matrix, K is the rwo list, C is the column list, m=N/2 and size of each submatrix, p is the local dimension
@@ -81,9 +81,9 @@ def main():
     ame_list = [] 
 
     for vals in all_vals: 
-        mat = build_matrix(vals, N, D) 
+        mat = build_matrix(vals, N, D) #using canonical rows builds the matrix
         if is_ame(mat, K, C, M, D):
-            ame_list.append(mat.copy())
+            ame_list.append(mat.copy()) #if for every submatrix the rank is m then appends a copy of that matrix to the list
 
     print(f"Found {len(ame_list)} AME({N},{D}) graph state(s).")
 
