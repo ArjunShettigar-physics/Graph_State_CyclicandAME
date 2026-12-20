@@ -63,7 +63,7 @@ def ame_kernel(matrices, K_idx, C_idx, flags, p, n_mats, n_subs, m):
     mat_id = tid // n_subs
     sub_id = tid  % n_subs
 
-    # Thread-local M×M work array (cached in L1/L2 on Kepler)
+  
     L = cuda.local.array((M, M), dtype=numba.int32)
     for i in range(m):
         ri = K_idx[sub_id, i]
@@ -72,7 +72,7 @@ def ame_kernel(matrices, K_idx, C_idx, flags, p, n_mats, n_subs, m):
             L[i, j] = matrices[mat_id, ri, ci] % p
 
     # Gaussian elimination over GF(p)
-    # pp = p² guarantees (a - b*c + pp) % p ≥ 0 when b,c < p
+    # p² mulriplication guarantees that (a-b*c+pp)%p>=0 when b,c<p
     pp = p * p
     rk = numba.int32(0)
 
@@ -84,7 +84,7 @@ def ame_kernel(matrices, K_idx, C_idx, flags, p, n_mats, n_subs, m):
                 piv = row
                 break
         if piv < 0:
-            continue                    # free column — rank stays the same
+            continue                    # free column, hence rank stays the same
 
         # Bring pivot row up to position rk
         if piv != rk:
@@ -93,7 +93,7 @@ def ame_kernel(matrices, K_idx, C_idx, flags, p, n_mats, n_subs, m):
                 L[rk,  col] = L[piv, col]
                 L[piv, col] = tmp
 
-        # Modular inverse via Fermat: a^(p-2) mod p
+        # Modular inverse via Fermat gives inverse of a as a^(p-2) mod p
         inv = numba.int32(1)
         b   = numba.int32(L[rk, c])
         e   = numba.int32(p - 2)
@@ -103,11 +103,11 @@ def ame_kernel(matrices, K_idx, C_idx, flags, p, n_mats, n_subs, m):
             b  = (b * b) % p
             e >>= 1
 
-        # Scale pivot row --> leading 1
+        # Scale pivot row to make pivot=1
         for col in range(m):
             L[rk, col] = (L[rk, col] * inv) % p
 
-        # Eliminate all other rows in this column
+        # Make elements of all other rows of that column 0
         for row in range(m):
             if row != rk and L[row, c] != 0:
                 fac = numba.int32(L[row, c])
@@ -116,7 +116,7 @@ def ame_kernel(matrices, K_idx, C_idx, flags, p, n_mats, n_subs, m):
 
         rk += 1
         if rk == m:
-            break       # already full rank — no need to continue
+            break       # already full rank so no need to continue
 
     flags[mat_id, sub_id] = numba.int8(rk == m) # if rank is full, i.e., m, then this is 1. Else it is 0
 
@@ -185,7 +185,7 @@ def main():
         print(f"  (Row 0 fixed = 1, 0∈K only, canonical row 1)")
         print(f"{'─'*62}", flush=True)
 
-    # Pre-allocate GPU buffers (reused across batches)
+    # Preallocate GPU space before the main code runs (reused across batches)
     d_mats  = cuda.device_array((BATCH, N, N),        dtype=np.int32)
     d_flags = cuda.device_array((BATCH, NUM_SUBSETS), dtype=np.int8)
     d_mask  = cuda.device_array((BATCH,),             dtype=np.int8)
@@ -199,22 +199,22 @@ def main():
         nb   = be - bs                      
         vals = my_vals[bs:be]
 
-        # CPU: build batch of adjacency matrices
+        # building batch of adjacency matrices in CPU
         h_mats = build_matrices(vals, N, D)
 
-        # Upload to GPU
+        # Upload matrices to GPU
         d_mats[:nb].copy_to_device(h_mats)
 
-        # Grid sizes for this batch
+        # Grid sizes for batch
         bpg_k = (nb * NUM_SUBSETS + TPB - 1) // TPB  #no of slices each of size tpb among all matrices and ther submatrices
         bpg_r = (nb               + TPB - 1) // TPB  #no of slices each of size tpb among all matrices
 
-        # GPU: rank all bipartitions for every matrix
+        # rank all bipartitions for every matrix (for GPU)
         ame_kernel[bpg_k, TPB](
             d_mats, d_K, d_C, d_flags, D, nb, NUM_SUBSETS, M
         )   #[a,b] here a is the total number of slices and b is the size of each slice-each slice is allocated to core
 
-        # GPU: AND-reduce → pass/fail per matrix
+        
         reduce_kernel[bpg_r, TPB](d_flags, d_mask, nb, NUM_SUBSETS)
 
         cuda.synchronize() #the cpu waits for the gpu to complete the previous tasks of amekernel and reduce kernel for that batch
@@ -228,7 +228,7 @@ def main():
             print(f"  [rank {rank:02d}] *** {hits.size} AME matrix(ces) found! ***",
                   flush=True)
 
-        # Progress report (rank 0, every 10 batches)
+        # Progress report
         if rank == 0 and (bs // BATCH) % 10 == 0:
             pct = 100.0 * be / my_n
             print(f"  [rank 00] {be:>10,} / {my_n:,}  ({pct:6.2f}%)", flush=True)
