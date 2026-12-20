@@ -4,7 +4,7 @@
 #PBS -e out_gpu225.err
 #PBS -o output_gpu225.out
 #PBS -l walltime=200000:00:00
-#PBS -l select=1:ncpus=1
+#PBS -l select=1:ncpus=2
 
 cd $PBS_O_WORKDIR
 cat $PBS_NODEFILE
