@@ -13,7 +13,7 @@ cat $PBS_NODEFILE
 module load python3/3.10.9
 export PYTHONPATH=$HOME/.local/lib/python3.10/site-packages:$PYTHONPATH
 module load cuda/11.0.2
-module load openmpi/4.1.4     # ← add this
+module load openmpi/4.1.4     
 
 
 
